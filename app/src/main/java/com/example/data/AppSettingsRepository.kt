@@ -57,7 +57,10 @@ data class AppSettings(
     val castEnabled: Boolean = false,
     val castDeviceId: String? = null,
     val castDeviceName: String? = null,
-    val castAlertSound: String = "athan"
+    val castAlertSound: String = "athan",
+    val autoLocationEnabled: Boolean = true,
+    val hasPromptedLocationPermission: Boolean = false,
+    val hasEverAutoLocated: Boolean = false
 )
 
 class AppSettingsRepository(private val context: Context) {
@@ -84,6 +87,9 @@ class AppSettingsRepository(private val context: Context) {
         val CAST_DEVICE_ID = stringPreferencesKey("cast_device_id")
         val CAST_DEVICE_NAME = stringPreferencesKey("cast_device_name")
         val CAST_ALERT_SOUND = stringPreferencesKey("cast_alert_sound")
+        val AUTO_LOCATION_ENABLED = booleanPreferencesKey("auto_location_enabled")
+        val HAS_PROMPTED_LOCATION_PERMISSION = booleanPreferencesKey("has_prompted_location_permission")
+        val HAS_EVER_AUTO_LOCATED = booleanPreferencesKey("has_ever_auto_located")
 
         fun alarmKey(type: PrayerType) = stringPreferencesKey("alarm_${type.name}")
         fun offsetKey(type: PrayerType) = intPreferencesKey("offset_${type.name}")
@@ -144,6 +150,9 @@ class AppSettingsRepository(private val context: Context) {
         val castDeviceId = pref[PreferencesKeys.CAST_DEVICE_ID]
         val castDeviceName = pref[PreferencesKeys.CAST_DEVICE_NAME]
         val castAlertSound = pref[PreferencesKeys.CAST_ALERT_SOUND] ?: "athan"
+        val autoLocationEnabled = pref[PreferencesKeys.AUTO_LOCATION_ENABLED] ?: true
+        val hasPromptedLocationPermission = pref[PreferencesKeys.HAS_PROMPTED_LOCATION_PERMISSION] ?: false
+        val hasEverAutoLocated = pref[PreferencesKeys.HAS_EVER_AUTO_LOCATED] ?: false
 
         AppSettings(
             city = City(cityName, country, lat, lon, tz, elev, tzId),
@@ -162,11 +171,14 @@ class AppSettingsRepository(private val context: Context) {
             castEnabled = castEnabled,
             castDeviceId = castDeviceId,
             castDeviceName = castDeviceName,
-            castAlertSound = castAlertSound
+            castAlertSound = castAlertSound,
+            autoLocationEnabled = autoLocationEnabled,
+            hasPromptedLocationPermission = hasPromptedLocationPermission,
+            hasEverAutoLocated = hasEverAutoLocated
         )
     }
 
-    suspend fun updateCity(city: City) {
+    suspend fun updateCity(city: City, markAutoLocated: Boolean = false) {
         context.dataStore.edit { pref ->
             pref[PreferencesKeys.CITY_NAME] = city.name
             pref[PreferencesKeys.CITY_COUNTRY] = city.country
@@ -175,7 +187,22 @@ class AppSettingsRepository(private val context: Context) {
             pref[PreferencesKeys.TIMEZONE] = city.timezone
             pref[PreferencesKeys.TIMEZONE_ID] = city.timeZoneId
             pref[PreferencesKeys.ELEVATION] = city.elevation
+            if (markAutoLocated) {
+                pref[PreferencesKeys.HAS_EVER_AUTO_LOCATED] = true
+            }
         }
+    }
+
+    suspend fun updateAutoLocationEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.AUTO_LOCATION_ENABLED] = enabled }
+    }
+
+    suspend fun markLocationPermissionPrompted() {
+        context.dataStore.edit { it[PreferencesKeys.HAS_PROMPTED_LOCATION_PERMISSION] = true }
+    }
+
+    suspend fun markAutoLocated() {
+        context.dataStore.edit { it[PreferencesKeys.HAS_EVER_AUTO_LOCATED] = true }
     }
 
     suspend fun updateCalculationMethod(method: CalculationMethod) {

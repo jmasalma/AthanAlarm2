@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Info
 import com.example.ui.components.CastDeviceSelectionDialog
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -105,6 +107,7 @@ import com.example.model.JuristicMethod
 import com.example.ui.components.BatteryGuideDialog
 import com.example.ui.components.CitySelectionDialog
 import com.example.ui.theme.GoldPrimary
+import com.example.util.LocationHelper
 import com.example.viewmodel.AthanUiState
 import com.example.viewmodel.AthanViewModel
 
@@ -162,6 +165,29 @@ fun SettingsScreen(
     var showEasterEggDialog by remember { mutableStateOf(false) }
     var easterEggTapCount by remember { mutableIntStateOf(0) }
     var lastEasterEggTapTimestamp by remember { mutableLongStateOf(0L) }
+    var permissionCheckNonce by remember { mutableIntStateOf(0) }
+
+    val hasLocationPermission = remember(permissionCheckNonce, uiState.settings.autoLocationEnabled) {
+        LocationHelper.hasLocationPermission(context)
+    }
+
+    val autoLocationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        permissionCheckNonce++
+        val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (fineGranted || coarseGranted) {
+            viewModel.updateAutoLocationEnabled(context, true)
+        } else {
+            viewModel.updateAutoLocationEnabled(context, false)
+            Toast.makeText(
+                context,
+                "Location permission is needed to auto-update prayer times",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -224,17 +250,99 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
-                SettingsClickableItem(
-                    icon = Icons.Default.LocationOn,
-                    title = "City & Location",
-                    subtitle = "${uiState.settings.city.displayName} (Lat: %.4f, Lon: %.4f, Alt: %dm, UTC %+.1f)".format(
-                        uiState.settings.city.latitude,
-                        uiState.settings.city.longitude,
-                        uiState.settings.city.elevation.toInt(),
-                        uiState.settings.city.timezone
-                    ),
-                    onClick = { showCityDialog = true }
-                )
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (uiState.settings.autoLocationEnabled && !hasLocationPermission) {
+                                    autoLocationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            Manifest.permission.ACCESS_FINE_LOCATION
+                                        )
+                                    )
+                                } else {
+                                    val nextState = !uiState.settings.autoLocationEnabled
+                                    if (nextState && !LocationHelper.hasLocationPermission(context)) {
+                                        autoLocationPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    } else {
+                                        viewModel.updateAutoLocationEnabled(context, nextState)
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Default.MyLocation,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    text = "Auto-Update Location",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = when {
+                                        uiState.isLocating -> "Updating location..."
+                                        uiState.settings.autoLocationEnabled && !hasLocationPermission ->
+                                            "Enabled • Tap to grant location permission"
+                                        uiState.settings.autoLocationEnabled ->
+                                            "Automatically updates prayer times when you travel"
+                                        else -> "Disabled (using manually selected location)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (uiState.settings.autoLocationEnabled && !hasLocationPermission)
+                                        GoldPrimary
+                                    else
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Switch(
+                            checked = uiState.settings.autoLocationEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !LocationHelper.hasLocationPermission(context)) {
+                                    autoLocationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                            Manifest.permission.ACCESS_FINE_LOCATION
+                                        )
+                                    )
+                                } else {
+                                    viewModel.updateAutoLocationEnabled(context, enabled)
+                                }
+                            },
+                            modifier = Modifier.testTag("auto_location_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+
+                    SettingsClickableItem(
+                        icon = Icons.Default.LocationOn,
+                        title = "City & Location",
+                        subtitle = "${uiState.settings.city.displayName} (Lat: %.4f, Lon: %.4f, Alt: %dm, UTC %+.1f)".format(
+                            uiState.settings.city.latitude,
+                            uiState.settings.city.longitude,
+                            uiState.settings.city.elevation.toInt(),
+                            uiState.settings.city.timezone
+                        ),
+                        onClick = { showCityDialog = true }
+                    )
+                }
             }
         }
 

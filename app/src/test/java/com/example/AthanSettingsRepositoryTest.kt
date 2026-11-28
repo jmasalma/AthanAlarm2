@@ -121,4 +121,26 @@ class AthanSettingsRepositoryTest {
         assertEquals(null, cleared.castDeviceId)
         assertEquals(null, cleared.castDeviceName)
     }
+
+    @Test
+    fun testAutoLocationEnabledByDefaultAndPersists() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = AppSettingsRepository(context)
+
+        val initial = repository.settingsFlow.first()
+        assertTrue("Auto-location must be enabled by default", initial.autoLocationEnabled)
+        assertFalse(initial.hasPromptedLocationPermission)
+        assertFalse(initial.hasEverAutoLocated)
+
+        repository.updateAutoLocationEnabled(false)
+        repository.markLocationPermissionPrompted()
+        val toronto = City.CITIES.first { it.name == "Toronto" }
+        repository.updateCity(toronto, markAutoLocated = true)
+
+        val updated = repository.settingsFlow.first()
+        assertFalse(updated.autoLocationEnabled)
+        assertTrue(updated.hasPromptedLocationPermission)
+        assertTrue(updated.hasEverAutoLocated)
+        assertEquals("Toronto", updated.city.name)
+    }
 }

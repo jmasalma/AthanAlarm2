@@ -3,6 +3,7 @@ package com.example
 import com.example.model.City
 import com.example.util.LocationHelper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -119,5 +120,77 @@ class LocationAndCityTest {
         // If it were wrongly calculated with UTC-7 (MST), Dhuhr would have been at 12:18 PM!
         assertEquals("Dhuhr hour should be 13 (1:18 PM) under ABT (UTC-6)", 13, result.dhuhr.first)
         assertTrue("Dhuhr minute should be between 15 and 25", result.dhuhr.second in 15..25)
+    }
+
+    @Test
+    fun testDistanceKmHaversine() {
+        val waterloo = City.DEFAULT
+        val toronto = City.CITIES.first { it.name == "Toronto" }
+
+        assertEquals(0.0, LocationHelper.distanceKm(waterloo.latitude, waterloo.longitude, waterloo.latitude, waterloo.longitude), 0.01)
+        val km = LocationHelper.distanceKm(waterloo.latitude, waterloo.longitude, toronto.latitude, toronto.longitude)
+        assertTrue("Waterloo to Toronto should be roughly 90-100 km (was $km)", km in 85.0..105.0)
+    }
+
+    @Test
+    fun testShouldAutoUpdateLocationThresholds() {
+        val waterloo = City.DEFAULT
+        val toronto = City.CITIES.first { it.name == "Toronto" }
+
+        // Local movement of ~2.2 km (Waterloo campus) when already auto-located should NOT churn
+        assertFalse(
+            LocationHelper.shouldAutoUpdateLocation(
+                currentCity = waterloo,
+                newLat = 43.4723,
+                newLon = -80.5449,
+                newTimeZoneId = "America/Toronto",
+                hasEverAutoLocated = true
+            )
+        )
+
+        // First-ever auto-locate >= 1 km should update initial default coordinates
+        assertTrue(
+            LocationHelper.shouldAutoUpdateLocation(
+                currentCity = waterloo,
+                newLat = 43.4723,
+                newLon = -80.5449,
+                newTimeZoneId = "America/Toronto",
+                hasEverAutoLocated = false
+            )
+        )
+
+        // Traveling >= 15 km (Waterloo -> Toronto) should trigger switch
+        assertTrue(
+            LocationHelper.shouldAutoUpdateLocation(
+                currentCity = waterloo,
+                newLat = toronto.latitude,
+                newLon = toronto.longitude,
+                newTimeZoneId = "America/Toronto",
+                hasEverAutoLocated = true
+            )
+        )
+
+        // Timezone boundary change should trigger switch even if distance < 15 km
+        assertTrue(
+            LocationHelper.shouldAutoUpdateLocation(
+                currentCity = waterloo,
+                newLat = waterloo.latitude,
+                newLon = waterloo.longitude,
+                newTimeZoneId = "America/Winnipeg",
+                hasEverAutoLocated = true
+            )
+        )
+
+        // Forced check (e.g., user toggling switch ON) always evaluates update
+        assertTrue(
+            LocationHelper.shouldAutoUpdateLocation(
+                currentCity = waterloo,
+                newLat = waterloo.latitude,
+                newLon = waterloo.longitude,
+                newTimeZoneId = "America/Toronto",
+                hasEverAutoLocated = true,
+                force = true
+            )
+        )
     }
 }

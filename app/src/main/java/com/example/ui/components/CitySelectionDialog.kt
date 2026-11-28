@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,6 +87,8 @@ fun CitySelectionDialog(
     val coroutineScope = rememberCoroutineScope()
     var isDetectingGps by remember { mutableStateOf(false) }
 
+    var pendingQuickGpsApply by remember { mutableStateOf(false) }
+
     fun startLocationFetch() {
         isDetectingGps = true
         manualError = ""
@@ -93,17 +96,20 @@ fun CitySelectionDialog(
             try {
                 val loc = LocationHelper.getCurrentLocation(context)
                 if (loc != null) {
-                    val latStr = String.format(Locale.US, "%.5f", loc.latitude)
-                    val lonStr = String.format(Locale.US, "%.5f", loc.longitude)
-                    manualLat = latStr
-                    manualLon = lonStr
-                    if (loc.hasAltitude()) {
-                        manualElev = loc.altitude.toInt().toString()
+                    val resolved = LocationHelper.resolveCityFromCoordinates(
+                        context,
+                        loc.latitude,
+                        loc.longitude,
+                        if (loc.hasAltitude()) loc.altitude else 0.0
+                    )
+                    manualLat = String.format(Locale.US, "%.5f", resolved.latitude)
+                    manualLon = String.format(Locale.US, "%.5f", resolved.longitude)
+                    manualElev = resolved.elevation.toInt().toString()
+                    manualTz = String.format(Locale.US, "%.1f", resolved.timezone)
+                    manualName = resolved.name
+                    if (!resolved.name.startsWith("GPS (")) {
+                        locationNickname = resolved.name
                     }
-                    val isAlberta = (loc.latitude in 48.99..60.01 && loc.longitude in -120.01..-109.99)
-                    val tzHours = if (isAlberta) -6.0 else TimeZone.getDefault().rawOffset / (1000.0 * 60.0 * 60.0)
-                    manualTz = String.format(Locale.US, "%.1f", tzHours)
-                    manualName = String.format(Locale.US, "GPS (%.2f°, %.2f°)", loc.latitude, loc.longitude)
                     manualError = ""
                 } else {
                     manualError = "Could not obtain GPS fix. Please ensure location services are turned on."
@@ -122,20 +128,43 @@ fun CitySelectionDialog(
         val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fineGranted || coarseGranted) {
-            startLocationFetch()
+            if (pendingQuickGpsApply) {
+                pendingQuickGpsApply = false
+                onUseGps()
+                onDismiss()
+            } else {
+                startLocationFetch()
+            }
         } else {
+            pendingQuickGpsApply = false
             manualError = "Location permission is required to detect GPS coordinates."
         }
     }
 
     fun detectGps() {
+        pendingQuickGpsApply = false
         if (LocationHelper.hasLocationPermission(context)) {
             startLocationFetch()
         } else {
             locationPermissionLauncher.launch(
                 arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
+        }
+    }
+
+    fun quickUseCurrentGps() {
+        if (LocationHelper.hasLocationPermission(context)) {
+            onUseGps()
+            onDismiss()
+        } else {
+            pendingQuickGpsApply = true
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
                 )
             )
         }
@@ -221,6 +250,24 @@ fun CitySelectionDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (selectedTab == 0) {
+                    FilledTonalButton(
+                        onClick = { quickUseCurrentGps() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("use_current_gps_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Use Current GPS Location")
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -242,7 +289,7 @@ fun CitySelectionDialog(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    LazyColumn(modifier = Modifier.height(280.dp)) {
+                    LazyColumn(modifier = Modifier.height(250.dp)) {
                         items(filteredCities) { city ->
                             val isSelected = city.name == currentCity.name && city.country == currentCity.country
                             Row(

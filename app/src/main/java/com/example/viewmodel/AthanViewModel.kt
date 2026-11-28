@@ -22,20 +22,29 @@ import com.example.model.HighLatitudeRule
 import com.example.model.JuristicMethod
 import com.example.model.PrayerTimeItem
 import com.example.model.PrayerType
+import com.example.util.AppLogger
 import com.example.util.LocationHelper
+import com.example.util.LogCategory
 import com.example.widget.NextPrayerWidgetProvider
 import com.example.widget.PrayerScheduleWidgetProvider
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 
 data class AthanUiState(
     val settings: AppSettings = AppSettings(),
+    val isSettingsLoaded: Boolean = false,
     val prayerTimes: List<PrayerTimeItem> = emptyList(),
     val nextPrayer: PrayerTimeItem? = null,
     val countdownFormatted: String = "--:--:--",
@@ -52,10 +61,21 @@ data class AthanUiState(
 
 class AthanViewModel(private val repository: AppSettingsRepository) : ViewModel() {
 
+    companion object {
+        private const val TAG = "AthanViewModel"
+        private const val AUTO_CHECK_COOLDOWN_MS = 10 * 60 * 1000L
+    }
+
     private val _uiState = MutableStateFlow(AthanUiState())
     val uiState: StateFlow<AthanUiState> = _uiState.asStateFlow()
 
+    private val _locationEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val locationEvents: SharedFlow<String> = _locationEvents.asSharedFlow()
+
     private var countdownJob: Job? = null
+    private var autoLocationJob: Job? = null
+    private var lastAutoLocationCheckMillis: Long = 0L
+    private var lastAutoLocationTimeZoneId: String = ""
     private var lastCalculatedDay: Int = -1
     private var cachedTodayFajr: Pair<Int, Int>? = null
     private var cachedTodayMaghrib: Pair<Int, Int>? = null
@@ -166,6 +186,7 @@ class AthanViewModel(private val repository: AppSettingsRepository) : ViewModel(
 
         _uiState.value = _uiState.value.copy(
             settings = settings,
+            isSettingsLoaded = true,
             prayerTimes = prayerItems,
             nextPrayer = nextItem,
             fastingStatus = fasting,
@@ -262,35 +283,152 @@ class AthanViewModel(private val repository: AppSettingsRepository) : ViewModel(
         return nextMode
     }
 
-    fun setCity(context: Context, city: City) {
+    fun setCity(context: Context, city: City, isManualSelection: Boolean = true) {
         viewModelScope.launch {
+            val wasAutoEnabled = _uiState.value.settings.autoLocationEnabled
             repository.updateCity(city)
-            val updated = _uiState.value.settings.copy(city = city)
+            if (isManualSelection && wasAutoEnabled) {
+                repository.updateAutoLocationEnabled(false)
+                _locationEvents.tryEmit("Location set to ${city.displayName} (Auto-update paused)")
+            }
+            val updated = _uiState.value.settings.copy(
+                city = city,
+                autoLocationEnabled = if (isManualSelection) false else wasAutoEnabled
+            )
             AthanAlarmScheduler.scheduleNextAlarm(context, updated)
+            NextPrayerWidgetProvider.updateAllWidgets(context)
+            PrayerScheduleWidgetProvider.updateAllWidgets(context)
+        }
+    }
+
+    fun updateAutoLocationEnabled(context: Context, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateAutoLocationEnabled(enabled)
+            if (enabled) {
+                checkAndAutoUpdateLocation(context, force = true)
+            }
+        }
+    }
+
+    fun markLocationPermissionPrompted() {
+        viewModelScope.launch {
+            repository.markLocationPermissionPrompted()
+        }
+    }
+
+    fun checkAndAutoUpdateLocation(context: Context, force: Boolean = false) {
+        val appContext = context.applicationContext
+        if (!LocationHelper.hasLocationPermission(appContext)) return
+
+        val nowMs = System.currentTimeMillis()
+        val currentTzId = TimeZone.getDefault().id
+        val tzChanged = lastAutoLocationTimeZoneId.isNotEmpty() && lastAutoLocationTimeZoneId != currentTzId
+        if (!force && !tzChanged && (nowMs - lastAutoLocationCheckMillis) < AUTO_CHECK_COOLDOWN_MS) {
+            return
+        }
+        if (autoLocationJob?.isActive == true) return
+
+        autoLocationJob = viewModelScope.launch {
+            try {
+                val settings = repository.settingsFlow.first()
+                if (!settings.autoLocationEnabled) return@launch
+
+                lastAutoLocationCheckMillis = System.currentTimeMillis()
+                lastAutoLocationTimeZoneId = currentTzId
+                _uiState.value = _uiState.value.copy(isLocating = true)
+
+                val loc = LocationHelper.getCurrentLocation(appContext)
+                if (loc != null) {
+                    val isAlberta = (loc.latitude in 48.99..60.01 && loc.longitude in -120.01..-109.99)
+                    val resolvedTzId = if (isAlberta) "America/Edmonton" else currentTzId
+                    val movedKm = LocationHelper.distanceKm(
+                        settings.city.latitude,
+                        settings.city.longitude,
+                        loc.latitude,
+                        loc.longitude
+                    )
+
+                    if (LocationHelper.shouldAutoUpdateLocation(
+                            currentCity = settings.city,
+                            newLat = loc.latitude,
+                            newLon = loc.longitude,
+                            newTimeZoneId = resolvedTzId,
+                            hasEverAutoLocated = settings.hasEverAutoLocated,
+                            force = force
+                        )
+                    ) {
+                        val elevation = if (loc.hasAltitude()) loc.altitude else 0.0
+                        val newCity = LocationHelper.resolveCityFromCoordinates(
+                            appContext,
+                            loc.latitude,
+                            loc.longitude,
+                            elevation
+                        )
+                        val oldDisplay = settings.city.displayName
+                        repository.updateCity(newCity, markAutoLocated = true)
+                        val updatedSettings = settings.copy(city = newCity, hasEverAutoLocated = true)
+                        AthanAlarmScheduler.scheduleNextAlarm(appContext, updatedSettings)
+                        NextPrayerWidgetProvider.updateAllWidgets(appContext)
+                        PrayerScheduleWidgetProvider.updateAllWidgets(appContext)
+                        AppLogger.i(
+                            LogCategory.SYSTEM,
+                            TAG,
+                            "Auto-location switched from '$oldDisplay' to '${newCity.displayName}' " +
+                                "(moved ${String.format(Locale.US, "%.1f", movedKm)} km, tz=$resolvedTzId)"
+                        )
+                        if (!oldDisplay.equals(newCity.displayName, ignoreCase = true) ||
+                            movedKm >= LocationHelper.AUTO_LOCATION_THRESHOLD_KM
+                        ) {
+                            _locationEvents.tryEmit("Location updated to ${newCity.displayName}")
+                        }
+                    } else {
+                        if (!settings.hasEverAutoLocated) {
+                            repository.markAutoLocated()
+                        }
+                        AppLogger.i(
+                            LogCategory.SYSTEM,
+                            TAG,
+                            "Auto-location check skipped update: within threshold " +
+                                "(${String.format(Locale.US, "%.1f", movedKm)} km from '${settings.city.name}')"
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                AppLogger.w(LogCategory.SYSTEM, TAG, "Auto-location check failed: ${e.message}")
+            } finally {
+                _uiState.value = _uiState.value.copy(isLocating = false)
+            }
         }
     }
 
     fun refreshLocation(context: Context) {
+        val appContext = context.applicationContext
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLocating = true)
-            val loc = LocationHelper.getCurrentLocation(context)
-            if (loc != null) {
-                val isAlberta = (loc.latitude in 48.99..60.01 && loc.longitude in -120.01..-109.99)
-                val tzHours = if (isAlberta) -6.0 else java.util.TimeZone.getDefault().rawOffset / (1000.0 * 60.0 * 60.0)
-                val gpsCity = City(
-                    name = String.format(java.util.Locale.US, "GPS (%.2f°, %.2f°)", loc.latitude, loc.longitude),
-                    country = if (isAlberta) "Alberta, Canada" else "Custom",
-                    latitude = loc.latitude,
-                    longitude = loc.longitude,
-                    timezone = tzHours,
-                    elevation = if (loc.hasAltitude()) loc.altitude else 0.0,
-                    timeZoneId = if (isAlberta) "America/Edmonton" else java.util.TimeZone.getDefault().id
-                )
-                repository.updateCity(gpsCity)
-                val updated = _uiState.value.settings.copy(city = gpsCity)
-                AthanAlarmScheduler.scheduleNextAlarm(context, updated)
+            try {
+                val loc = LocationHelper.getCurrentLocation(appContext)
+                if (loc != null) {
+                    val elevation = if (loc.hasAltitude()) loc.altitude else 0.0
+                    val gpsCity = LocationHelper.resolveCityFromCoordinates(
+                        appContext,
+                        loc.latitude,
+                        loc.longitude,
+                        elevation
+                    )
+                    repository.updateCity(gpsCity, markAutoLocated = true)
+                    val updated = _uiState.value.settings.copy(city = gpsCity, hasEverAutoLocated = true)
+                    AthanAlarmScheduler.scheduleNextAlarm(appContext, updated)
+                    NextPrayerWidgetProvider.updateAllWidgets(appContext)
+                    PrayerScheduleWidgetProvider.updateAllWidgets(appContext)
+                    lastAutoLocationCheckMillis = System.currentTimeMillis()
+                    lastAutoLocationTimeZoneId = TimeZone.getDefault().id
+                    _locationEvents.tryEmit("Location updated to ${gpsCity.displayName}")
+                } else {
+                    _locationEvents.tryEmit("Could not detect current location. Check GPS & permissions.")
+                }
+            } finally {
+                _uiState.value = _uiState.value.copy(isLocating = false)
             }
-            _uiState.value = _uiState.value.copy(isLocating = false)
         }
     }
 
@@ -389,6 +527,7 @@ class AthanViewModel(private val repository: AppSettingsRepository) : ViewModel(
         elevation: Double
     ) {
         viewModelScope.launch {
+            val wasAutoEnabled = _uiState.value.settings.autoLocationEnabled
             val customCity = City(
                 name = name,
                 country = country,
@@ -398,8 +537,14 @@ class AthanViewModel(private val repository: AppSettingsRepository) : ViewModel(
                 elevation = elevation
             )
             repository.updateCity(customCity)
-            val updated = _uiState.value.settings.copy(city = customCity)
+            if (wasAutoEnabled) {
+                repository.updateAutoLocationEnabled(false)
+                _locationEvents.tryEmit("Location set to ${customCity.displayName} (Auto-update paused)")
+            }
+            val updated = _uiState.value.settings.copy(city = customCity, autoLocationEnabled = false)
             AthanAlarmScheduler.scheduleNextAlarm(context, updated)
+            NextPrayerWidgetProvider.updateAllWidgets(context)
+            PrayerScheduleWidgetProvider.updateAllWidgets(context)
         }
     }
 
