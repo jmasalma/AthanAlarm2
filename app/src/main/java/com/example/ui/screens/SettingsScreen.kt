@@ -172,12 +172,10 @@ fun SettingsScreen(
     }
 
     val autoLocationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
         permissionCheckNonce++
-        val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted || coarseGranted) {
+        if (granted) {
             viewModel.updateAutoLocationEnabled(context, true)
         } else {
             viewModel.updateAutoLocationEnabled(context, false)
@@ -257,19 +255,13 @@ fun SettingsScreen(
                             .clickable {
                                 if (uiState.settings.autoLocationEnabled && !hasLocationPermission) {
                                     autoLocationPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                                            Manifest.permission.ACCESS_FINE_LOCATION
-                                        )
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
                                     )
                                 } else {
                                     val nextState = !uiState.settings.autoLocationEnabled
                                     if (nextState && !LocationHelper.hasLocationPermission(context)) {
                                         autoLocationPermissionLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                Manifest.permission.ACCESS_FINE_LOCATION
-                                            )
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
                                         )
                                     } else {
                                         viewModel.updateAutoLocationEnabled(context, nextState)
@@ -316,10 +308,7 @@ fun SettingsScreen(
                             onCheckedChange = { enabled ->
                                 if (enabled && !LocationHelper.hasLocationPermission(context)) {
                                     autoLocationPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                                            Manifest.permission.ACCESS_FINE_LOCATION
-                                        )
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
                                     )
                                 } else {
                                     viewModel.updateAutoLocationEnabled(context, enabled)

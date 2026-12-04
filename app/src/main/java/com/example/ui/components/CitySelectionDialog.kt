@@ -112,10 +112,10 @@ fun CitySelectionDialog(
                     }
                     manualError = ""
                 } else {
-                    manualError = "Could not obtain GPS fix. Please ensure location services are turned on."
+                    manualError = "Could not detect location. Please ensure location services are turned on."
                 }
             } catch (e: Exception) {
-                manualError = "GPS detection error: ${e.message}"
+                manualError = "Location detection error: ${e.message}"
             } finally {
                 isDetectingGps = false
             }
@@ -123,11 +123,9 @@ fun CitySelectionDialog(
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted || coarseGranted) {
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
             if (pendingQuickGpsApply) {
                 pendingQuickGpsApply = false
                 onUseGps()
@@ -137,7 +135,7 @@ fun CitySelectionDialog(
             }
         } else {
             pendingQuickGpsApply = false
-            manualError = "Location permission is required to detect GPS coordinates."
+            manualError = "Location permission is required to detect your current location."
         }
     }
 
@@ -146,12 +144,7 @@ fun CitySelectionDialog(
         if (LocationHelper.hasLocationPermission(context)) {
             startLocationFetch()
         } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.ACCESS_FINE_LOCATION
-                )
-            )
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
     }
 
@@ -161,12 +154,7 @@ fun CitySelectionDialog(
             onDismiss()
         } else {
             pendingQuickGpsApply = true
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.ACCESS_FINE_LOCATION
-                )
-            )
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
     }
 
@@ -263,7 +251,7 @@ fun CitySelectionDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Use Current GPS Location")
+                        Text("Use Current Location")
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -354,9 +342,9 @@ fun CitySelectionDialog(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Detecting coordinates...")
                                 } else {
-                                    Icon(Icons.Default.MyLocation, contentDescription = "Detect via GPS")
+                                    Icon(Icons.Default.MyLocation, contentDescription = "Detect current location")
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Detect via GPS / Network")
+                                    Text("Detect Current Location")
                                 }
                             }
 

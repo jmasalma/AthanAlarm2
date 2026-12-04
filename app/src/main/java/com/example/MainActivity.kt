@@ -109,11 +109,9 @@ fun AthanApp(viewModel: AthanViewModel) {
     var hasStartedPermissionFlow by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted || coarseGranted) {
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
             viewModel.checkAndAutoUpdateLocation(context, force = true)
         }
     }
@@ -125,12 +123,7 @@ fun AthanApp(viewModel: AthanViewModel) {
             viewModel.checkAndAutoUpdateLocation(context)
         } else if (!settings.hasPromptedLocationPermission) {
             viewModel.markLocationPermissionPrompted()
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.ACCESS_FINE_LOCATION
-                )
-            )
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
     }
 

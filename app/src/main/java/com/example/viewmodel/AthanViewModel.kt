@@ -424,7 +424,7 @@ class AthanViewModel(private val repository: AppSettingsRepository) : ViewModel(
                     lastAutoLocationTimeZoneId = TimeZone.getDefault().id
                     _locationEvents.tryEmit("Location updated to ${gpsCity.displayName}")
                 } else {
-                    _locationEvents.tryEmit("Could not detect current location. Check GPS & permissions.")
+                    _locationEvents.tryEmit("Could not detect current location. Check location services & permissions.")
                 }
             } finally {
                 _uiState.value = _uiState.value.copy(isLocating = false)
